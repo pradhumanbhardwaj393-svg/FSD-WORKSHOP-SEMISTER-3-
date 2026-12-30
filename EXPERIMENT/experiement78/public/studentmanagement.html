@@ -1,0 +1,287 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Student Management</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; padding: 32px 16px; font-family: Arial, sans-serif;
+      background: #f3f5f9; color: #1f2937;
+    }
+    .container { max-width: 1000px; margin: auto; }
+    h1 { margin: 0 0 8px; }
+    .subtitle { color: #64748b; margin: 0 0 24px; }
+    .panel {
+      background: white; border-radius: 12px; padding: 22px;
+      margin-bottom: 20px; box-shadow: 0 4px 18px rgba(15,23,42,.06);
+    }
+    .form-grid {
+      display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px;
+    }
+    label { display: block; font-size: 14px; font-weight: 600; margin-bottom: 6px; }
+    input {
+      width: 100%; padding: 11px 12px; border: 1px solid #cbd5e1;
+      border-radius: 7px; font-size: 15px;
+    }
+    button {
+      border: 0; border-radius: 7px; padding: 10px 14px;
+      cursor: pointer; font-weight: 600; margin: 4px 5px 4px 0;
+    }
+    button:disabled { opacity: .55; cursor: not-allowed; }
+    .primary { background: #2563eb; color: white; }
+    .secondary { background: #e2e8f0; color: #1e293b; }
+    .edit { background: #fef3c7; color: #92400e; }
+    .delete { background: #fee2e2; color: #991b1b; }
+    .toolbar { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+    .table-wrap { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; margin-top: 14px; }
+    th, td { text-align: left; padding: 12px 10px; border-bottom: 1px solid #e2e8f0; }
+    th { color: #475569; font-size: 13px; text-transform: uppercase; }
+    .message { margin-top: 12px; font-size: 14px; white-space: pre-wrap; }
+    .success { color: #15803d; }
+    .error { color: #b91c1c; }
+    .empty { text-align: center; color: #64748b; padding: 24px; }
+    @media (max-width: 650px) {
+      .form-grid { grid-template-columns: 1fr; }
+      .toolbar { align-items: flex-start; flex-direction: column; }
+    }
+  </style>
+</head>
+<body>
+  <main class="container">
+    <h1>Student Management</h1>
+    <p class="subtitle">Create, view, update and delete student records using your Express + MongoDB API.</p>
+
+    <section class="panel">
+      <h2 id="formTitle">Add a student</h2>
+      <form id="studentForm">
+        <div class="form-grid">
+          <div>
+            <label for="name">Name</label>
+            <input id="name" name="name" type="text" placeholder="Enter student name" required>
+          </div>
+          <div>
+            <label for="age">Age</label>
+            <input id="age" name="age" type="number" min="1" max="120" placeholder="Enter age" required>
+          </div>
+          <div>
+            <label for="course">Course</label>
+            <input id="course" name="course" type="text" placeholder="e.g. BTech CSE" required>
+          </div>
+        </div>
+        <p>
+          <button class="primary" type="submit" id="saveButton">Add student (POST)</button>
+          <button class="secondary" type="button" id="cancelButton" hidden>Cancel edit</button>
+        </p>
+      </form>
+      <div id="formMessage" class="message" role="status"></div>
+    </section>
+
+    <section class="panel">
+      <div class="toolbar">
+        <div>
+          <h2 style="margin:0 0 4px">Students</h2>
+          <span id="count" style="color:#64748b;font-size:14px">Loading...</span>
+        </div>
+        <button class="secondary" id="refreshButton" type="button">Refresh (GET)</button>
+      </div>
+      <div style="display:flex; gap:10px; flex-wrap:wrap; margin-top:18px; align-items:end;">
+        <div style="flex:1; min-width:220px;">
+          <label for="studentSearch">Search student by name, course or ID</label>
+          <input id="studentSearch" type="search" placeholder="Type a name, course or MongoDB ID...">
+        </div>
+        <button class="primary" id="searchButton" type="button">Search</button>
+        <button class="secondary" id="clearSearchButton" type="button">Clear</button>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr><th>Name</th><th>Age</th><th>Course</th><th>Actions</th></tr>
+          </thead>
+          <tbody id="studentRows">
+            <tr><td colspan="4" class="empty">Loading students...</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div id="listMessage" class="message" role="status"></div>
+    </section>
+  </main>
+
+  <script>
+    // This URL must match the port and route used by your Express server.
+    const API_URL = 'http://localhost:5000/students';
+
+    const form = document.getElementById('studentForm');
+    const rows = document.getElementById('studentRows');
+    const formMessage = document.getElementById('formMessage');
+    const listMessage = document.getElementById('listMessage');
+    const count = document.getElementById('count');
+    const saveButton = document.getElementById('saveButton');
+    const cancelButton = document.getElementById('cancelButton');
+    let editingId = null;
+    let currentStudents = [];
+
+    function showMessage(element, message, isError = false) {
+      element.textContent = message;
+      element.className = 'message ' + (isError ? 'error' : 'success');
+    }
+
+    async function request(url, options = {}) {
+      const response = await fetch(url, {
+        ...options,
+        headers: { 'Content-Type': 'application/json', ...(options.headers || {}) }
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        throw new Error(data.message || `Request failed (${response.status})`);
+      }
+      return data;
+    }
+
+    // Render only the students matching the search text.
+    function renderStudents(students) {
+      rows.innerHTML = '';
+
+      if (students.length === 0) {
+        rows.innerHTML = '<tr><td colspan="4" class="empty">No matching students found.</td></tr>';
+        return;
+      }
+
+      students.forEach(student => {
+        const tr = document.createElement('tr');
+        const nameCell = document.createElement('td');
+        const ageCell = document.createElement('td');
+        const courseCell = document.createElement('td');
+        const actionCell = document.createElement('td');
+
+        nameCell.textContent = student.name ?? '';
+        ageCell.textContent = student.age ?? '';
+        courseCell.textContent = student.course ?? '';
+
+        const editButton = document.createElement('button');
+        editButton.className = 'edit';
+        editButton.textContent = 'Edit (PUT)';
+        editButton.type = 'button';
+        editButton.addEventListener('click', () => startEdit(student));
+
+        const deleteButton = document.createElement('button');
+        deleteButton.className = 'delete';
+        deleteButton.textContent = 'Delete';
+        deleteButton.type = 'button';
+        deleteButton.addEventListener('click', () => deleteStudent(student._id));
+
+        actionCell.append(editButton, deleteButton);
+        tr.append(nameCell, ageCell, courseCell, actionCell);
+        rows.appendChild(tr);
+      });
+    }
+
+    // Search locally in the records fetched from MongoDB.
+    function searchStudents() {
+      const query = document.getElementById('studentSearch').value.trim().toLowerCase();
+
+      const matches = currentStudents.filter(student =>
+        String(student.name ?? '').toLowerCase().includes(query) ||
+        String(student.course ?? '').toLowerCase().includes(query) ||
+        String(student._id ?? '').toLowerCase().includes(query)
+      );
+
+      count.textContent = `${matches.length} matching student(s) out of ${currentStudents.length}`;
+      renderStudents(matches);
+    }
+
+    // GET: fetch all students, then display them.
+    async function loadStudents() {
+      rows.innerHTML = '<tr><td colspan="4" class="empty">Loading students...</td></tr>';
+      listMessage.textContent = '';
+
+      try {
+        currentStudents = await request(API_URL);
+        searchStudents();
+      } catch (error) {
+        count.textContent = 'Could not load students';
+        rows.innerHTML = '<tr><td colspan="4" class="empty">Unable to load data.</td></tr>';
+        showMessage(listMessage, error.message + '\nCheck that your Express server is running.', true);
+      }
+    }
+
+    function startEdit(student) {
+      editingId = student._id;
+      document.getElementById('name').value = student.name || '';
+      document.getElementById('age').value = student.age ?? '';
+      document.getElementById('course').value = student.course || '';
+      document.getElementById('formTitle').textContent = 'Update student';
+      saveButton.textContent = 'Save changes (PUT)';
+      cancelButton.hidden = false;
+      formMessage.textContent = '';
+      form.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+
+    function resetForm() {
+      editingId = null;
+      form.reset();
+      document.getElementById('formTitle').textContent = 'Add a student';
+      saveButton.textContent = 'Add student (POST)';
+      cancelButton.hidden = true;
+    }
+
+    // POST creates a new student; PUT updates the selected student.
+    form.addEventListener('submit', async event => {
+      event.preventDefault();
+      const studentData = {
+        name: document.getElementById('name').value.trim(),
+        age: Number(document.getElementById('age').value),
+        course: document.getElementById('course').value.trim()
+      };
+
+      if (!studentData.name || !studentData.course || !Number.isFinite(studentData.age) || studentData.age <= 0) {
+        showMessage(formMessage, 'Enter a valid name, age and course.', true);
+        return;
+      }
+
+      const isEditing = Boolean(editingId);
+      const url = isEditing ? `${API_URL}/${encodeURIComponent(editingId)}` : API_URL;
+      try {
+        const savedStudent = await request(url, {
+          method: isEditing ? 'PUT' : 'POST',
+          body: JSON.stringify(studentData)
+        });
+        showMessage(formMessage, isEditing ? 'Student updated successfully.' : 'Student added successfully.');
+        resetForm();
+        await loadStudents();
+      } catch (error) {
+        showMessage(formMessage, error.message, true);
+      }
+    });
+
+    // DELETE removes the selected student.
+    async function deleteStudent(id) {
+      if (!confirm('Are you sure you want to delete this student?')) return;
+      try {
+        await request(`${API_URL}/${encodeURIComponent(id)}`, { method: 'DELETE' });
+        showMessage(listMessage, 'Student deleted successfully.');
+        if (editingId === id) resetForm();
+        await loadStudents();
+      } catch (error) {
+        showMessage(listMessage, error.message, true);
+      }
+    }
+
+    document.getElementById('refreshButton').addEventListener('click', loadStudents);
+    document.getElementById('searchButton').addEventListener('click', searchStudents);
+    document.getElementById('clearSearchButton').addEventListener('click', () => {
+      document.getElementById('studentSearch').value = '';
+      searchStudents();
+    });
+    document.getElementById('studentSearch').addEventListener('input', searchStudents);
+    cancelButton.addEventListener('click', () => {
+      resetForm();
+      formMessage.textContent = '';
+    });
+
+    loadStudents();
+  </script>
+</body>
+</html>

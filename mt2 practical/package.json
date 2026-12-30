@@ -1,0 +1,12 @@
+{
+  "name": "mt2-practical-express-pages",
+  "version": "1.0.0",
+  "description": "Express server for page1.html and page2.html",
+  "main": "mt2 experiment6.js",
+  "scripts": {
+    "start": "node \"mt2 experiment6.js\""
+  },
+  "dependencies": {
+    "express": "^5.1.0"
+  }
+}
